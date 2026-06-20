@@ -1,0 +1,88 @@
+name: elephant-exp
+
+# Elephant / Mice flow-classification experiment
+#
+# Design
+# ──────
+# The XGBoost model (trained offline by train_model.py) is loaded by the Ryu
+# controller at startup.  When the first packet of a new flow arrives at OVS
+# (table-miss), OVS sends a PacketIn to the controller, which:
+#
+#   1. Extracts the 5-tuple (proto, src_ip, dst_ip, sport, dport).
+#   2. Runs XGBoost inference to decide: elephant or mice.
+#   3. Installs a permanent OpenFlow rule so ALL subsequent packets of that
+#      flow are forwarded directly in the data plane (no more controller hits).
+#   4. Sends a PacketOut to forward the triggering packet to the correct port.
+#
+# Port mapping (OVS bridge br0):
+#   port 1 (eth1) — sender        (10.0.1.10/24)  sends flows replayed from the CSV
+#   port 2 (eth2) — elephant_rx   (10.0.1.20/24)  receives classified elephant flows
+#   port 3 (eth3) — mice_rx       (10.0.1.30/24)  receives classified mice flows
+#   eth4          — management    NOT in bridge; used for controller OOB link
+#   eth4          — management    local->remote controller signaling (192.168.100.0/24)
+# Metrics measured
+# ────────────────
+#   • Mean sojourn time per new flow (controller processing: PacketIn → PacketOut)
+#   • Total bytes / packets delivered to elephant_rx vs. mice_rx
+
+topology:
+  nodes:
+
+    sender:
+      kind: linux
+      image: debian:bookworm
+      exec:
+        - apt-get update -qq
+        - apt-get install -y -qq python3 python3-scapy iproute2 tcpdump iputils-ping
+        - ip addr add 10.0.1.10/24 dev eth1
+        - ip link set eth1 up
+
+    remote_controller:
+      kind: linux
+      image: my-ryu:latest
+      binds:
+        - ./remote_collector_http_only.py:/app/remote_collector.py
+        - ./results:/app/results
+      cmd: >
+        python3 /app/remote_collector.py
+      exec:
+        - apt-get update -qq
+        - apt-get install -y -qq iproute2 tcpdump python3 python3-scapy
+        - ip addr add 192.168.100.2/24 dev eth1
+        - ip link set eth1 up
+
+    elephant_rx:
+      kind: linux
+      image: debian:bookworm
+      exec:
+        - apt-get update -qq
+        - apt-get install -y -qq iproute2 tcpdump iputils-ping
+        - ip addr add 10.0.1.20/24 dev eth1
+        - ip link set eth1 up
+
+    mice_rx:
+      kind: linux
+      image: debian:bookworm
+      exec:
+        - apt-get update -qq
+        - apt-get install -y -qq iproute2 tcpdump iputils-ping
+        - ip addr add 10.0.1.30/24 dev eth1
+        - ip link set eth1 up
+
+    ovs:
+      kind: linux
+      image: my-elephant-ovs:latest
+      binds:
+        - ./startup-ovs.sh:/startup-ovs.sh
+        - ./ryu_elephant.py:/app/ryu_elephant.py
+        - ./elephant_model.json:/app/elephant_model.json
+        - ./elephant_threshold.txt:/app/elephant_threshold.txt
+        - ./results:/app/results
+      exec:
+        - bash /startup-ovs.sh
+
+  links:
+    - endpoints: ["sender:eth1",      "ovs:eth1"]
+    - endpoints: ["elephant_rx:eth1", "ovs:eth2"]
+    - endpoints: ["mice_rx:eth1",     "ovs:eth3"]
+    - endpoints: ["ovs:eth4",         "remote_controller:eth1"]

@@ -1,0 +1,13 @@
+{
+  "n_flows": 1685,
+  "n_packets_sent": 6045,
+  "total_bytes": 7235956,
+  "interval_ms": 1,
+  "duration_s": 62.11005759239197,
+  "timestamp": 1781506224,
+  "csv_file": "real_flows.csv",
+  "duration_filter": 60.0,
+  "sender_pcap": "./results/sender_1781506224.pcap",
+  "elephant_rx_pcap": "./results/elephant_rx_1781506224.pcap",
+  "mice_rx_pcap": "./results/mice_rx_1781506224.pcap"
+}
